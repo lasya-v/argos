@@ -229,26 +229,29 @@ export function App() {
       {/* Left Sidebar */}
       <aside
         style={{
-          width: 250,
-          background: '#0F2942',
-          color: '#FFF',
-          padding: 20,
-          display: sidebarOpen ? 'flex' : 'flex',
+          width: 248,
+          background: '#FFFFFF',
+          borderRight: '1px solid #E2E8F0',
+          color: '#0F2942',
+          padding: 18,
+          display: 'flex',
           flexDirection: 'column',
-          gap: 8,
+          gap: 6,
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <ShieldCheck size={28} color="#2DD4BF" />
+            <div style={{ width: 36, height: 36, borderRadius: 10, background: '#0F2942', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <ShieldCheck size={20} color="#2DD4BF" />
+            </div>
             <div>
-              <div style={{ fontWeight: 900, fontSize: 18 }}>Argos</div>
-              <div style={{ fontSize: 11, color: '#5EEAD4' }}>Be Safe. Always.</div>
+              <div style={{ fontWeight: 800, fontSize: 17, color: '#0F2942' }}>Argos</div>
+              <div style={{ fontSize: 11, color: '#0D9488', fontWeight: 600 }}>Be Safe. Always.</div>
             </div>
           </div>
           {sidebarOpen && (
-            <button onClick={() => setSidebarOpen(false)} style={{ background: 'none', border: 'none', color: '#FFF', cursor: 'pointer' }}>
+            <button onClick={() => setSidebarOpen(false)} style={{ background: 'none', border: 'none', color: '#0F2942', cursor: 'pointer' }}>
               <X size={20} />
             </button>
           )}
@@ -268,11 +271,11 @@ export function App() {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
-                padding: '11px 14px',
-                borderRadius: 12,
+                padding: '10px 12px',
+                borderRadius: 10,
                 border: 'none',
-                background: active ? (item.key === 'sos' ? '#DC2626' : '#0D9488') : 'transparent',
-                color: active ? '#FFF' : '#CBD5E1',
+                background: active ? (item.key === 'sos' ? '#FEF2F2' : '#CCFBF1') : 'transparent',
+                color: active ? (item.key === 'sos' ? '#DC2626' : '#0F5A63') : '#475569',
                 fontWeight: active ? 700 : 500,
                 fontSize: 13,
                 cursor: 'pointer',
@@ -323,7 +326,7 @@ export function App() {
           </div>
         )}
 
-        <main style={{ padding: 24, maxWidth: 1120, width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
+        <main style={{ padding: 20, width: '100%', boxSizing: 'border-box' }}>
           {loading ? (
             <div style={{ padding: 40, textAlign: 'center', color: '#64748B' }}>Loading live data...</div>
           ) : (
@@ -351,39 +354,41 @@ export function App() {
                     </div>
                   )}
 
-                  <SosMap sosList={sosList} shelters={shelters} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 18, alignItems: 'start' }}>
+                    <SosMap sosList={sosList} shelters={shelters} />
 
-                  <div style={cardStyle}>
-                    <h3 style={{ marginTop: 0, color: '#0F2942' }}>Incoming SOS Queue</h3>
-                    {sosList.length === 0 ? (
-                      <div style={{ color: '#64748B', fontSize: 14 }}>No SOS requests yet.</div>
-                    ) : (
-                      sosList.map((s) => (
-                        <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', borderBottom: '1px solid #F1F5F9', gap: 12, flexWrap: 'wrap' }}>
-                          <div>
-                            <strong style={{ color: '#0F2942' }}>{s.category}</strong> ·{' '}
-                            <span style={{ fontSize: 12, color: '#64748B' }}>
-                              {s.lat.toFixed(4)}, {s.lng.toFixed(4)} · Via {s.source.toUpperCase()} · {new Date(s.created_at).toLocaleTimeString()}
-                            </span>
-                            <div style={{ fontSize: 12, color: '#0D9488', marginTop: 2, fontWeight: 600 }}>
-                              Status: {s.status.toUpperCase()} · Team: {s.assigned_team || 'Unassigned'}
+                    <div style={cardStyle}>
+                      <h3 style={{ marginTop: 0, color: '#0F2942' }}>Incoming SOS Queue</h3>
+                      {sosList.length === 0 ? (
+                        <div style={{ color: '#64748B', fontSize: 14 }}>No SOS requests yet.</div>
+                      ) : (
+                        sosList.map((s) => (
+                          <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', borderBottom: '1px solid #F1F5F9', gap: 12, flexWrap: 'wrap' }}>
+                            <div>
+                              <strong style={{ color: '#0F2942' }}>{s.category}</strong> ·{' '}
+                              <span style={{ fontSize: 12, color: '#64748B' }}>
+                                {s.lat.toFixed(4)}, {s.lng.toFixed(4)} · Via {s.source.toUpperCase()} · {new Date(s.created_at).toLocaleTimeString()}
+                              </span>
+                              <div style={{ fontSize: 12, color: '#0D9488', marginTop: 2, fontWeight: 600 }}>
+                                Status: {s.status.toUpperCase()} · Team: {s.assigned_team || 'Unassigned'}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              {!s.assigned_team && (
+                                <button onClick={() => assignTeam(s.id, 'Alpha Rescue')} style={btnStyle('#0F2942')}>
+                                  Dispatch Alpha
+                                </button>
+                              )}
+                              {s.status !== 'resolved' && (
+                                <button onClick={() => updateSosStatus(s.id, 'resolved')} style={btnStyle('#16A34A')}>
+                                  Mark Resolved
+                                </button>
+                              )}
                             </div>
                           </div>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            {!s.assigned_team && (
-                              <button onClick={() => assignTeam(s.id, 'Alpha Rescue')} style={btnStyle('#0F2942')}>
-                                Dispatch Alpha
-                              </button>
-                            )}
-                            {s.status !== 'resolved' && (
-                              <button onClick={() => updateSosStatus(s.id, 'resolved')} style={btnStyle('#16A34A')}>
-                                Mark Resolved
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))
-                    )}
+                        ))
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -463,7 +468,12 @@ export function App() {
                     <button type="submit" style={btnStyle('#0F2942')}>+ Add Camp</button>
                   </form>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
+                  {shelters.length === 0 ? (
+                    <div style={{ ...cardStyle, textAlign: 'center', color: '#64748B', padding: 32 }}>
+                      No shelters listed yet. Use the form above to add your first relief camp.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
                     {shelters.map((sh) => {
                       const pct = sh.capacity > 0 ? Math.min(100, Math.round((sh.occupied / sh.capacity) * 100)) : 0;
                       return (
@@ -483,7 +493,8 @@ export function App() {
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
 
