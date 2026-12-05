@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import NetInfo from '@react-native-community/netinfo';
+import { supabase } from '../lib/supabase';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage, GuideItem } from '../context/LanguageContext';
 import {
@@ -40,9 +42,28 @@ export const HelpScreen: React.FC = () => {
   const [activeGuide, setActiveGuide] = useState<GuideItem | null>(null);
 
   useEffect(() => {
-    getSheltersOfflineFirst()
-      .then(setShelters)
-      .finally(() => setLoadingShelters(false));
+    const loadShelters = () =>
+      getSheltersOfflineFirst()
+        .then(setShelters)
+        .finally(() => setLoadingShelters(false));
+
+    loadShelters();
+
+    const channel = supabase
+      .channel('mobile-shelters-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shelters' }, loadShelters)
+      .subscribe();
+
+    const unsubNet = NetInfo.addEventListener((state) => {
+      if (state.isConnected && state.isInternetReachable !== false) {
+        loadShelters();
+      }
+    });
+
+    return () => {
+      supabase.removeChannel(channel);
+      unsubNet();
+    };
   }, []);
 
   return (

@@ -69,6 +69,13 @@ export function App() {
   const [fundArea, setFundArea] = useState('Shivajinagar');
   const [fundDesc, setFundDesc] = useState('');
 
+  // Shelter form
+  const [shName, setShName] = useState('');
+  const [shArea, setShArea] = useState('Bengaluru');
+  const [shLat, setShLat] = useState('12.9716');
+  const [shLng, setShLng] = useState('77.5946');
+  const [shCap, setShCap] = useState('150');
+
   const showToast = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 3000);
@@ -162,6 +169,25 @@ export function App() {
     const { error } = await supabase.from('shelters').update({ status: next }).eq('id', sh.id);
     if (!error) showToast(`${sh.name} marked ${next.toUpperCase()}`);
     fetchAll();
+  };
+
+  const addShelter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shName.trim()) return;
+    const { error } = await supabase.from('shelters').insert({
+      name: shName.trim(),
+      area: shArea.trim() || 'Bengaluru',
+      lat: Number(shLat) || 12.9716,
+      lng: Number(shLng) || 77.5946,
+      capacity: Number(shCap) || 100,
+      occupied: 0,
+      status: 'open',
+    });
+    if (!error) {
+      setShName('');
+      showToast('Shelter added to map & synced to mobile');
+      fetchAll();
+    }
   };
 
   const addFundEntry = async (e: React.FormEvent) => {
@@ -425,26 +451,39 @@ export function App() {
               )}
 
               {tab === 'shelters' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
-                  {shelters.map((sh) => {
-                    const pct = sh.capacity > 0 ? Math.min(100, Math.round((sh.occupied / sh.capacity) * 100)) : 0;
-                    return (
-                      <div key={sh.id} style={cardStyle}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <strong style={{ color: '#0F2942' }}>{sh.name}</strong>
-                          <button onClick={() => toggleShelterStatus(sh)} style={btnStyle(sh.status === 'open' ? '#16A34A' : '#DC2626')}>
-                            {sh.status.toUpperCase()}
-                          </button>
+                <div style={{ display: 'grid', gap: 18 }}>
+                  <SosMap sosList={[]} shelters={shelters} />
+
+                  <form onSubmit={addShelter} style={{ ...cardStyle, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <input placeholder="Shelter / Camp Name" value={shName} onChange={(e) => setShName(e.target.value)} style={{ ...inputStyle, flex: 1 }} />
+                    <input placeholder="Area" value={shArea} onChange={(e) => setShArea(e.target.value)} style={inputStyle} />
+                    <input placeholder="Lat" value={shLat} onChange={(e) => setShLat(e.target.value)} style={{ ...inputStyle, width: 90 }} />
+                    <input placeholder="Lng" value={shLng} onChange={(e) => setShLng(e.target.value)} style={{ ...inputStyle, width: 90 }} />
+                    <input placeholder="Capacity" type="number" value={shCap} onChange={(e) => setShCap(e.target.value)} style={{ ...inputStyle, width: 90 }} />
+                    <button type="submit" style={btnStyle('#0F2942')}>+ Add Camp</button>
+                  </form>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
+                    {shelters.map((sh) => {
+                      const pct = sh.capacity > 0 ? Math.min(100, Math.round((sh.occupied / sh.capacity) * 100)) : 0;
+                      return (
+                        <div key={sh.id} style={cardStyle}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <strong style={{ color: '#0F2942' }}>{sh.name}</strong>
+                            <button onClick={() => toggleShelterStatus(sh)} style={btnStyle(sh.status === 'open' ? '#16A34A' : '#DC2626')}>
+                              {sh.status.toUpperCase()}
+                            </button>
+                          </div>
+                          <div style={{ fontSize: 13, color: '#64748B', marginTop: 4 }}>
+                            {sh.area} · {sh.occupied}/{sh.capacity} occupied ({pct}%)
+                          </div>
+                          <div style={{ height: 8, background: '#E2E8F0', borderRadius: 4, marginTop: 10, overflow: 'hidden' }}>
+                            <div style={{ height: 8, width: `${pct}%`, background: sh.status === 'open' ? '#0D9488' : '#DC2626' }} />
+                          </div>
                         </div>
-                        <div style={{ fontSize: 13, color: '#64748B', marginTop: 4 }}>
-                          {sh.area} · {sh.occupied}/{sh.capacity} occupied ({pct}%)
-                        </div>
-                        <div style={{ height: 8, background: '#E2E8F0', borderRadius: 4, marginTop: 10, overflow: 'hidden' }}>
-                          <div style={{ height: 8, width: `${pct}%`, background: sh.status === 'open' ? '#0D9488' : '#DC2626' }} />
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
