@@ -144,7 +144,7 @@ export const FeedScreen: React.FC = () => {
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      quality: 0.4,
+      quality: 0.25,
       base64: true,
     });
     if (!result.canceled && result.assets[0]) {
@@ -155,6 +155,9 @@ export const FeedScreen: React.FC = () => {
 
   const uploadPhotoIfPresent = async (): Promise<string | null> => {
     if (!photoUri) return null;
+    if (photoBase64) {
+      return `data:image/jpeg;base64,${photoBase64}`;
+    }
     try {
       const fileName = `report_${Date.now()}.jpg`;
       const response = await fetch(photoUri);
@@ -162,13 +165,11 @@ export const FeedScreen: React.FC = () => {
       const { error } = await supabase.storage
         .from('report-photos')
         .upload(fileName, arrayBuffer, { contentType: 'image/jpeg' });
-      if (error) {
-        return photoBase64 ? `data:image/jpeg;base64,${photoBase64}` : null;
-      }
+      if (error) return null;
       const { data } = supabase.storage.from('report-photos').getPublicUrl(fileName);
       return data.publicUrl;
     } catch {
-      return photoBase64 ? `data:image/jpeg;base64,${photoBase64}` : null;
+      return null;
     }
   };
 

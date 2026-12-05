@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import NetInfo from '@react-native-community/netinfo';
+import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -41,8 +42,10 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
   const [trappedMode, setTrappedMode] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const alarmPlayer = useAudioPlayer(require('../assets/sos-alarm.wav'));
 
   useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
     if (!cameraPermission?.granted) {
       requestCameraPermission();
     }
@@ -124,8 +127,19 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
     setTrappedMode(value);
     if (value) {
       await startTrappedMode(setTorchOn);
+      try {
+        alarmPlayer.loop = true;
+        alarmPlayer.play();
+      } catch {
+        // Ignore audio errors
+      }
     } else {
       await stopTrappedMode(setTorchOn);
+      try {
+        alarmPlayer.pause();
+      } catch {
+        // Ignore audio errors
+      }
     }
   };
 
