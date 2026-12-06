@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
+import * as Speech from 'expo-speech';
 import { supabase } from '../lib/supabase';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage, GuideItem } from '../context/LanguageContext';
@@ -35,11 +36,36 @@ const GUIDE_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 
 export const HelpScreen: React.FC = () => {
   const { colors } = useTheme();
-  const { t, guidelines } = useLanguage();
+  const { lang, t, guidelines } = useLanguage();
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [loadingShelters, setLoadingShelters] = useState(true);
   const [heatmapOpen, setHeatmapOpen] = useState(false);
   const [activeGuide, setActiveGuide] = useState<GuideItem | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+
+  const closeGuide = () => {
+    Speech.stop();
+    setSpeaking(false);
+    setActiveGuide(null);
+  };
+
+  const toggleSpeakGuide = () => {
+    if (!activeGuide) return;
+    if (speaking) {
+      Speech.stop();
+      setSpeaking(false);
+      return;
+    }
+    const locale = lang === 'kn' ? 'kn-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+    const text = `${activeGuide.title}. ${activeGuide.steps.join('. ')}`;
+    setSpeaking(true);
+    Speech.speak(text, {
+      language: locale,
+      onDone: () => setSpeaking(false),
+      onStopped: () => setSpeaking(false),
+      onError: () => setSpeaking(false),
+    });
+  };
 
   useEffect(() => {
     const loadShelters = () =>
@@ -266,13 +292,37 @@ export const HelpScreen: React.FC = () => {
         visible={Boolean(activeGuide)}
         transparent
         animationType="slide"
-        onRequestClose={() => setActiveGuide(null)}
+        onRequestClose={closeGuide}
       >
         <View style={styles.modalBg}>
           <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
             <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>{activeGuide?.title}</Text>
-              <TouchableOpacity onPress={() => setActiveGuide(null)}>
+              <Text style={[styles.modalTitle, { color: colors.text, flex: 1 }]}>
+                {activeGuide?.title}
+              </Text>
+              <TouchableOpacity
+                onPress={toggleSpeakGuide}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  backgroundColor: speaking ? '#DC2626' : '#0D9488',
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 14,
+                  marginRight: 10,
+                }}
+              >
+                <Ionicons
+                  name={speaking ? 'stop-circle-outline' : 'volume-high-outline'}
+                  size={16}
+                  color="#FFF"
+                />
+                <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>
+                  {speaking ? 'Stop' : 'Listen'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={closeGuide}>
                 <Ionicons name="close" size={24} color={colors.text} />
               </TouchableOpacity>
             </View>

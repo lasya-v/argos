@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import NetInfo from '@react-native-community/netinfo';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { Accelerometer } from 'expo-sensors';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -40,6 +41,7 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
     time: string;
   } | null>(null);
   const [trappedMode, setTrappedMode] = useState(false);
+  const [shakeEnabled, setShakeEnabled] = useState(true);
   const [torchOn, setTorchOn] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const alarmPlayer = useAudioPlayer(require('../assets/sos-alarm.wav'));
@@ -50,6 +52,29 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
       requestCameraPermission();
     }
   }, []);
+
+  // Shake-to-SOS (3 strong shakes > 2.3g within 1.5s)
+  useEffect(() => {
+    if (!shakeEnabled) return;
+    let shakeTimestamps: number[] = [];
+    let lastTrigger = 0;
+
+    Accelerometer.setUpdateInterval(150);
+    const sub = Accelerometer.addListener(({ x, y, z }) => {
+      const magnitude = Math.sqrt(x * x + y * y + z * z);
+      const now = Date.now();
+      if (magnitude > 2.3 && now - lastTrigger > 8000) {
+        shakeTimestamps = [...shakeTimestamps.filter((t) => now - t < 1500), now];
+        if (shakeTimestamps.length >= 3) {
+          lastTrigger = now;
+          shakeTimestamps = [];
+          executeSos();
+        }
+      }
+    });
+
+    return () => sub.remove();
+  }, [shakeEnabled, selectedCategory]);
 
   const confirmAndSendSos = () => {
     Alert.alert(
@@ -175,6 +200,30 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+
+        {/* Shake-to-SOS Status Card */}
+        <View
+          style={[
+            styles.statusCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={[styles.statusTitle, { color: colors.text }]}>
+              Shake-to-SOS (3× Shake)
+            </Text>
+            <Text style={{ color: colors.subtext, fontSize: 11, marginTop: 2 }}>
+              Shake phone vigorously 3 times to trigger SOS hands-free.
+            </Text>
+          </View>
+          <Switch value={shakeEnabled} onValueChange={setShakeEnabled} />
         </View>
 
         {/* Last Alert Status */}
