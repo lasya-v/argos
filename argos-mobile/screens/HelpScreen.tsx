@@ -8,13 +8,29 @@ import {
   Modal,
   StyleSheet,
   ActivityIndicator,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
 import * as Speech from 'expo-speech';
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import { supabase } from '../lib/supabase';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage, GuideItem } from '../context/LanguageContext';
+import {
+  askArgosAssistant,
+  transcribeSpeechToText,
+  ChatMessage,
+} from '../services/assistantService';
 import {
   STATIC_HELPLINES,
   Shelter,
@@ -42,6 +58,125 @@ export const HelpScreen: React.FC = () => {
   const [heatmapOpen, setHeatmapOpen] = useState(false);
   const [activeGuide, setActiveGuide] = useState<GuideItem | null>(null);
   const [speaking, setSpeaking] = useState(false);
+
+  // Post-Crisis AI Chatbot state
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [isRecording, setIsRecording] = useState(false);
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: true,
+  });
+  const recorderState = useAudioRecorderState(recorder, 250);
+  const speechDetectedRef = React.useRef(false);
+  const silenceTicksRef = React.useRef(0);
+  const stoppingRef = React.useRef(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      text: 'Hi! I am your Argos Post-Crisis Assistant. Ask me about relief funds, nearby shelters, safe water, or lost documents—type or tap the mic to speak.',
+    },
+  ]);
+
+  const speakText = (text: string) => {
+    Speech.stop();
+    const locale = lang === 'kn' ? 'kn-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+    Speech.speak(text, { language: locale });
+  };
+
+  const sendChatMessage = async (textToSend?: string) => {
+    const clean = (textToSend ?? chatInput).trim();
+    if (!clean) return;
+
+    setMessages((prev) => [
+      ...prev,
+      { id: `${Date.now()}_u`, role: 'user', text: clean },
+    ]);
+    setChatInput('');
+    setChatLoading(true);
+    try {
+      const res = await askArgosAssistant(clean, lang);
+      setMessages((prev) => [
+        ...prev,
+        { id: `${Date.now()}_a`, role: 'assistant', text: res.reply },
+      ]);
+      if (autoSpeak) speakText(res.reply);
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const stopAndTranscribe = async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setIsRecording(false);
+    setChatLoading(true);
+    try {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (uri) {
+        const transcript = await transcribeSpeechToText(uri);
+        if (transcript) {
+          setChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        } else {
+          Alert.alert('Voice Input', 'Could not catch that clearly—please try speaking again.');
+        }
+      }
+    } catch {
+      Alert.alert('Voice Input', 'Could not process voice recording.');
+    } finally {
+      speechDetectedRef.current = false;
+      silenceTicksRef.current = 0;
+      stoppingRef.current = false;
+      setChatLoading(false);
+    }
+  };
+
+  // Auto-stop recording when silence is detected (Google Assistant style)
+  useEffect(() => {
+    if (!isRecording || stoppingRef.current) return;
+    const db = recorderState.metering;
+    const duration = recorderState.durationMillis || 0;
+
+    if (typeof db === 'number') {
+      if (db > -38) {
+        speechDetectedRef.current = true;
+        silenceTicksRef.current = 0;
+      } else if (speechDetectedRef.current || duration > 2500) {
+        silenceTicksRef.current += 1;
+        // ~1.5s of silence (6 ticks * 250ms) -> auto-stop & transcribe into chat box
+        if (silenceTicksRef.current >= 6) {
+          stopAndTranscribe();
+        }
+      }
+    } else if (duration > 6000) {
+      // Fallback auto-stop if device doesn't report metering
+      stopAndTranscribe();
+    }
+  }, [recorderState.metering, recorderState.durationMillis, isRecording]);
+
+  const toggleMicRecording = async () => {
+    if (isRecording) {
+      await stopAndTranscribe();
+      return;
+    }
+
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Mic Permission', 'Please allow microphone access to use voice input.');
+      return;
+    }
+    speechDetectedRef.current = false;
+    silenceTicksRef.current = 0;
+    stoppingRef.current = false;
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setIsRecording(true);
+  };
 
   const closeGuide = () => {
     Speech.stop();
@@ -99,6 +234,44 @@ export const HelpScreen: React.FC = () => {
     >
       <Text style={[styles.heading, { color: colors.text }]}>{t('helpSafety')}</Text>
       <Text style={[styles.sub, { color: colors.subtext }]}>{t('helpSub')}</Text>
+
+      {/* Post-Crisis AI Chatbot Banner */}
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={() => setChatOpen(true)}
+        style={[
+          styles.sectionCard,
+          {
+            backgroundColor: '#0F2942',
+            borderColor: '#0F2942',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+          },
+        ]}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            backgroundColor: '#0D9488',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name="chatbubbles" size={22} color="#FFF" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '800' }}>
+            Argos Post-Crisis Assistant
+          </Text>
+          <Text style={{ color: '#CBD5E1', fontSize: 12, marginTop: 2 }}>
+            Voice & chat help in English, ಕನ್ನಡ, हिन्दी
+          </Text>
+        </View>
+        <Ionicons name="mic-outline" size={20} color="#5EEAD4" />
+      </TouchableOpacity>
 
       {/* 1. Emergency Helplines */}
       <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -334,6 +507,181 @@ export const HelpScreen: React.FC = () => {
             ))}
           </View>
         </View>
+      </Modal>
+
+      {/* Post-Crisis AI Chatbot Modal (TTS + STT) */}
+      <Modal
+        visible={chatOpen}
+        animationType="slide"
+        onRequestClose={() => {
+          Speech.stop();
+          setChatOpen(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, backgroundColor: colors.bg }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 16,
+              paddingVertical: 14,
+              paddingTop: Platform.OS === 'android' ? 40 : 14,
+              backgroundColor: '#0F2942',
+            }}
+          >
+            <View>
+              <Text style={{ color: '#FFF', fontSize: 17, fontWeight: '800' }}>
+                Argos Post-Crisis Assistant
+              </Text>
+              <Text style={{ color: '#5EEAD4', fontSize: 11 }}>
+                {lang === 'kn' ? 'ಕನ್ನಡ' : lang === 'hi' ? 'हिन्दी' : 'English'} · Voice & Chat
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (autoSpeak) Speech.stop();
+                  setAutoSpeak(!autoSpeak);
+                }}
+              >
+                <Ionicons
+                  name={autoSpeak ? 'volume-high' : 'volume-mute'}
+                  size={22}
+                  color="#FFF"
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  Speech.stop();
+                  setChatOpen(false);
+                }}
+              >
+                <Ionicons name="close" size={24} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
+            {/* Quick Suggestion Chips */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
+              {[
+                'How do I claim relief funds?',
+                'Where is the nearest shelter?',
+                'Safe water tips after flood',
+              ].map((q) => (
+                <TouchableOpacity
+                  key={q}
+                  onPress={() => sendChatMessage(q)}
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 16,
+                    marginRight: 8,
+                  }}
+                >
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>{q}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            {messages.map((m) => (
+              <View
+                key={m.id}
+                style={{
+                  alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                  maxWidth: '84%',
+                  backgroundColor: m.role === 'user' ? '#0F2942' : colors.card,
+                  borderColor: colors.border,
+                  borderWidth: m.role === 'assistant' ? 1 : 0,
+                  borderRadius: 16,
+                  padding: 12,
+                }}
+              >
+                <Text
+                  style={{
+                    color: m.role === 'user' ? '#FFF' : colors.text,
+                    fontSize: 14,
+                    lineHeight: 20,
+                  }}
+                >
+                  {m.text}
+                </Text>
+                {m.role === 'assistant' && (
+                  <TouchableOpacity
+                    onPress={() => speakText(m.text)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}
+                  >
+                    <Ionicons name="volume-high-outline" size={14} color="#0D9488" />
+                    <Text style={{ color: '#0D9488', fontSize: 11, fontWeight: '700' }}>Listen</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+            {chatLoading && <ActivityIndicator size="small" color={colors.primary} />}
+          </ScrollView>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              padding: 12,
+              gap: 8,
+              backgroundColor: colors.card,
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+            }}
+          >
+            <TouchableOpacity
+              onPress={toggleMicRecording}
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 21,
+                backgroundColor: isRecording ? '#DC2626' : '#0D9488',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name={isRecording ? 'stop' : 'mic'} size={20} color="#FFF" />
+            </TouchableOpacity>
+            <TextInput
+              placeholder={isRecording ? 'Listening... tap stop' : 'Ask your question...'}
+              placeholderTextColor={colors.subtext}
+              value={chatInput}
+              onChangeText={setChatInput}
+              onSubmitEditing={() => sendChatMessage()}
+              style={{
+                flex: 1,
+                borderWidth: 1,
+                borderColor: colors.border,
+                borderRadius: 20,
+                paddingHorizontal: 14,
+                paddingVertical: 9,
+                color: colors.text,
+              }}
+            />
+            <TouchableOpacity
+              onPress={() => sendChatMessage()}
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 21,
+                backgroundColor: '#0F2942',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="send" size={18} color="#FFF" />
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );
