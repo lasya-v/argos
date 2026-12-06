@@ -10,3 +10,6 @@ Journal: Identified Vite + React 19 + TypeScript + Supabase JS + Leaflet + Lucid
 - src/components/MapPanel.tsx, SosModule.tsx, ReportsModule.tsx, AdvisoriesModule.tsx, SheltersModule.tsx, FundsModule.tsx
 - src/App.tsx, src/main.tsx
 Journal: Implemented direct-load Government Web Command Center with Overview, SOS & Dispatch (map + status/team updates), Civic Reports (photo + status updates), Advisories (publish + list), Shelters (map + occupancy/status updates), Relief Funds (totals, category-wise expenditure, transaction form), and Supabase Realtime subscriptions. Fixed TypeScript types in MapPanel.tsx and added vite-env.d.ts; verified npm run lint and npm run build.
+
+[2026-12-06T07:40:20+05:30] [Gemini 4 Hydrogen] Created FRONTEND_ARCHITECTURE.md in Argos_website/.
+Journal: Documented the frontend tech stack, project structure, direct-load entry, Supabase fetch/realtime lifecycle, and module/function reference.

@@ -4,3 +4,6 @@ dist
 .env.local
 .env.*.local
 *.local
+
+VITE_SUPABASE_URL= https://qjrfueywrlrlhjuefhea.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY= sb_publishable_NEKI9e5jKBsgdHR36Xw5tw_3Rxo204e
