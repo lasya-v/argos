@@ -21,7 +21,7 @@ export function detectTtsLocale(text: string, fallbackLang: LangCode): string {
   if (/[\u0A80-\u0AFF]/.test(text)) return 'gu-IN'; // Gujarati
   if (/[\u0900-\u097F]/.test(text)) {
     // Distinguish Marathi vs Hindi in Devanagari
-    if (/(आहे|नाही|तुम्ही|मला|काय|होते|असते|येथे|करा|मदत)/.test(text)) {
+    if (/(आहे|नाही|तुम्ही|तुमच्या|तुम्हाला|मला|आम्ही|काय|कसे|होते|असते|येथे|साठी|पासून|झाले|मध्ये|करा|घ्या|मदत|पाहिजे|शकता)/.test(text)) {
       return 'mr-IN';
     }
     return 'hi-IN';
@@ -61,9 +61,14 @@ function offlineFallbackReply(query: string, lang: LangCode): string {
 }
 
 /**
- * Speech-to-Text via native Expo UploadTask -> Groq Whisper (whisper-large-v3-turbo).
+ * Speech-to-Text via native Expo UploadTask -> Groq Whisper (whisper-large-v3).
+ * Passing explicit ISO language code (e.g. 'kn', 'pa', 'mr', 'hi', 'gu', 'en') prevents
+ * cross-language confusion like Kannada->Tamil or Punjabi->Marathi.
  */
-export async function transcribeSpeechToText(audioUri: string): Promise<{ text: string; error?: string }> {
+export async function transcribeSpeechToText(
+  audioUri: string,
+  languageHint?: string
+): Promise<{ text: string; error?: string }> {
   if (!GROQ_API_KEY) {
     return { text: '', error: 'Missing EXPO_PUBLIC_GROQ_API_KEY in .env' };
   }
@@ -71,6 +76,14 @@ export async function transcribeSpeechToText(audioUri: string): Promise<{ text: 
     return { text: '', error: 'No audio recorded' };
   }
   try {
+    const parameters: Record<string, string> = {
+      model: 'whisper-large-v3',
+      prompt: 'Indian citizen asking post-disaster help in English, Kannada, Hindi, Punjabi, Marathi, Gujarati, Tamil, or Telugu.',
+    };
+    if (languageHint && languageHint !== 'auto') {
+      parameters.language = languageHint;
+    }
+
     const task = new UploadTask(
       new File(audioUri),
       'https://api.groq.com/openai/v1/audio/transcriptions',
@@ -82,9 +95,7 @@ export async function transcribeSpeechToText(audioUri: string): Promise<{ text: 
         headers: {
           Authorization: `Bearer ${GROQ_API_KEY}`,
         },
-        parameters: {
-          model: 'whisper-large-v3-turbo',
-        },
+        parameters,
       }
     );
     const res = await task.uploadAsync();
@@ -103,10 +114,13 @@ export async function transcribeSpeechToText(audioUri: string): Promise<{ text: 
  */
 export async function askArgosAssistant(
   prompt: string,
-  lang: LangCode
+  lang: LangCode,
+  preferredVoiceLang?: string
 ): Promise<{ reply: string; locale: string }> {
+  const effectiveLang =
+    preferredVoiceLang && preferredVoiceLang !== 'auto' ? preferredVoiceLang : lang;
   if (!GROQ_API_KEY) {
-    const reply = offlineFallbackReply(prompt, lang);
+    const reply = `${offlineFallbackReply(prompt, lang)} (Restart Expo with "npx expo start -c" to load .env API key.)`;
     return { reply, locale: detectTtsLocale(reply, lang) };
   }
 
@@ -127,7 +141,11 @@ export async function askArgosAssistant(
             content: `You are Argos, a warm, caring local friend and post-crisis community helper in India.
 Speak like a real, compassionate human being—NOT a robot or system manual:
 1. NEVER use bullet points, numbered lists, bold markdown (**), or headings. Write in natural, conversational sentences like you're talking gently to a neighbor.
-2. Always match the user's exact language and script naturally (English, Hindi, Kannada, Punjabi in Gurmukhi, Marathi in Devanagari, Tamil, Telugu, Bengali, Gujarati, etc.). If unsure, use ${lang}.
+2. ${
+              preferredVoiceLang && preferredVoiceLang !== 'auto'
+                ? `Reply in language code "${preferredVoiceLang}" using its native script (e.g., kn=Kannada, pa=Punjabi Gurmukhi, mr=Marathi Devanagari, gu=Gujarati, hi=Hindi, ta=Tamil, te=Telugu, en=English).`
+                : `Always match the user's exact language and script naturally. If unsure, use ${effectiveLang}.`
+            }
 3. Keep it brief and comforting (2–3 natural sentences) so it sounds warm when read aloud.
 4. Help with relief claims (Argos Funds tab), nearby shelters (Argos Help tab), clean water/first aid, lost documents, and helplines (112 Emergency, 1070 Disaster, 108 Ambulance).`,
           },
@@ -140,11 +158,20 @@ Speak like a real, compassionate human being—NOT a robot or system manual:
     });
 
     const json = await res.json();
+    if (!res.ok) {
+      const errMsg = json?.error?.message || `HTTP ${res.status}`;
+      const fallback = `${offlineFallbackReply(prompt, lang)} (API: ${errMsg})`;
+      return { reply: fallback, locale: detectTtsLocale(fallback, lang) };
+    }
     const raw = json?.choices?.[0]?.message?.content?.trim();
     const cleanReply = (raw || offlineFallbackReply(prompt, lang)).replace(/[*#_`]/g, '');
-    return { reply: cleanReply, locale: detectTtsLocale(cleanReply, lang) };
-  } catch {
-    const reply = offlineFallbackReply(prompt, lang);
-    return { reply, locale: detectTtsLocale(reply, lang) };
+    const forcedLocale =
+      preferredVoiceLang && preferredVoiceLang !== 'auto'
+        ? `${preferredVoiceLang}-IN`
+        : detectTtsLocale(cleanReply, lang);
+    return { reply: cleanReply, locale: forcedLocale };
+  } catch (e: any) {
+    const fallback = offlineFallbackReply(prompt, lang);
+    return { reply: fallback, locale: detectTtsLocale(fallback, lang) };
   }
 }

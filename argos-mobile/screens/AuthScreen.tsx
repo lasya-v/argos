@@ -9,9 +9,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Image,
+  Linking,
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
+import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 
@@ -61,10 +63,64 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
     }
   };
 
+  const completeOAuthFromUrl = async (url: string) => {
+    const fragment = url.split('#')[1] || '';
+    const query = url.split('?')[1]?.split('#')[0] || '';
+    const fragParams = new URLSearchParams(fragment);
+    const queryParams = new URLSearchParams(query);
+
+    const access_token = fragParams.get('access_token');
+    const refresh_token = fragParams.get('refresh_token');
+    const code = queryParams.get('code');
+
+    if (access_token && refresh_token) {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.setSession({
+        access_token,
+        refresh_token,
+      });
+      if (sessionErr) throw sessionErr;
+      const display =
+        sessionData.user?.user_metadata?.full_name ||
+        sessionData.user?.email?.[0]?.toUpperCase() ||
+        'G';
+      onAuthSuccess(display);
+      return true;
+    } else if (code) {
+      const { data: sessionData, error: sessionErr } =
+        await supabase.auth.exchangeCodeForSession(code);
+      if (sessionErr) throw sessionErr;
+      const display =
+        sessionData.user?.user_metadata?.full_name ||
+        sessionData.user?.email?.[0]?.toUpperCase() ||
+        'G';
+      onAuthSuccess(display);
+      return true;
+    }
+    return false;
+  };
+
   const handleGoogleSignIn = async () => {
     setLoading(true);
+    let handled = false;
+    const sub = Linking.addEventListener('url', async ({ url }) => {
+      if (handled) return;
+      try {
+        const ok = await completeOAuthFromUrl(url);
+        if (ok) {
+          handled = true;
+          WebBrowser.dismissBrowser();
+        }
+      } catch {
+        // Fallback to openAuthSessionAsync result
+      }
+    });
+
     try {
-      const redirectTo = makeRedirectUri();
+      const hostUri = Constants.expoConfig?.hostUri;
+      const redirectTo = hostUri
+        ? `exp://${hostUri}/--/auth/callback`
+        : makeRedirectUri({ path: 'auth/callback' });
+      console.log('Argos Google redirectTo:', redirectTo);
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -76,43 +132,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
       if (!data?.url) throw new Error('No auth URL returned');
 
       const res = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (res.type === 'success' && res.url) {
-        const fragment = res.url.split('#')[1] || '';
-        const query = res.url.split('?')[1]?.split('#')[0] || '';
-        const fragParams = new URLSearchParams(fragment);
-        const queryParams = new URLSearchParams(query);
-
-        const access_token = fragParams.get('access_token');
-        const refresh_token = fragParams.get('refresh_token');
-        const code = queryParams.get('code');
-
-        if (access_token && refresh_token) {
-          const { data: sessionData, error: sessionErr } = await supabase.auth.setSession({
-            access_token,
-            refresh_token,
-          });
-          if (sessionErr) throw sessionErr;
-          const display =
-            sessionData.user?.user_metadata?.full_name ||
-            sessionData.user?.email?.[0]?.toUpperCase() ||
-            'G';
-          onAuthSuccess(display);
-        } else if (code) {
-          const { data: sessionData, error: sessionErr } =
-            await supabase.auth.exchangeCodeForSession(code);
-          if (sessionErr) throw sessionErr;
-          const display =
-            sessionData.user?.user_metadata?.full_name ||
-            sessionData.user?.email?.[0]?.toUpperCase() ||
-            'G';
-          onAuthSuccess(display);
-        } else {
-          Alert.alert('Google Sign-In', 'No session token returned. Check Supabase Redirect URLs.');
+      if (!handled && res.type === 'success' && res.url) {
+        const ok = await completeOAuthFromUrl(res.url);
+        if (!ok) {
+          Alert.alert('Google Sign-In', `Add this exact URL in Supabase Redirect URLs:\n${redirectTo}`);
         }
       }
     } catch (err: any) {
       Alert.alert('Google Sign-In Error', err.message || 'Could not sign in with Google.');
     } finally {
+      sub.remove();
       setLoading(false);
     }
   };

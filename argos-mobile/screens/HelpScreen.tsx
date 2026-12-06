@@ -65,6 +65,7 @@ export const HelpScreen: React.FC = () => {
   const [chatLoading, setChatLoading] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [isChatSpeaking, setIsChatSpeaking] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<string>('auto');
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorder = useAudioRecorder({
@@ -86,13 +87,38 @@ export const HelpScreen: React.FC = () => {
     setIsChatSpeaking(false);
   };
 
-  const speakText = (text: string, customLocale?: string) => {
+  const speakText = async (text: string, customLocale?: string) => {
     Speech.stop();
+    // Ensure media speaker routing (not earpiece/call mode after mic use)
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     const locale = customLocale || detectTtsLocale(text, lang);
+
+    let chosenVoiceId: string | undefined;
+    try {
+      const voices = await Speech.getAvailableVoicesAsync();
+      const langPrefix = locale.toLowerCase().split('-')[0];
+      const matching = voices.filter(
+        (v) =>
+          v.language.toLowerCase() === locale.toLowerCase() ||
+          v.language.toLowerCase().startsWith(langPrefix)
+      );
+      // Prefer high-clarity Google network/neural voices when online
+      const best =
+        matching.find((v) => v.identifier.toLowerCase().includes('network')) ||
+        matching.find((v) => v.quality === Speech.VoiceQuality.Enhanced) ||
+        matching[0];
+      chosenVoiceId = best?.identifier;
+    } catch {
+      chosenVoiceId = undefined;
+    }
+
     setIsChatSpeaking(true);
     Speech.speak(text, {
       language: locale,
-      rate: 0.94,
+      ...(chosenVoiceId ? { voice: chosenVoiceId } : {}),
+      rate: 0.9,
+      pitch: 1.0,
+      volume: 1.0,
       onDone: () => setIsChatSpeaking(false),
       onStopped: () => setIsChatSpeaking(false),
       onError: () => setIsChatSpeaking(false),
@@ -110,7 +136,7 @@ export const HelpScreen: React.FC = () => {
     setChatInput('');
     setChatLoading(true);
     try {
-      const res = await askArgosAssistant(clean, lang);
+      const res = await askArgosAssistant(clean, lang, voiceLang);
       setMessages((prev) => [
         ...prev,
         { id: `${Date.now()}_a`, role: 'assistant', text: res.reply, locale: res.locale },
@@ -142,7 +168,7 @@ export const HelpScreen: React.FC = () => {
       const rawUri = recorder.uri || recorder.getStatus().url;
       if (rawUri) {
         const cleanUri = rawUri.startsWith('file://') ? rawUri : `file://${rawUri}`;
-        const res = await transcribeSpeechToText(cleanUri);
+        const res = await transcribeSpeechToText(cleanUri, voiceLang);
         if (res.text) {
           animateWordsIntoInput(res.text);
         } else {
@@ -154,6 +180,7 @@ export const HelpScreen: React.FC = () => {
     } catch (e: any) {
       Alert.alert('Voice Input', e?.message || 'Could not process voice recording.');
     } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       stoppingRef.current = false;
       setRecordSeconds(0);
       setChatLoading(false);
@@ -642,6 +669,51 @@ export const HelpScreen: React.FC = () => {
               </Text>
             </TouchableOpacity>
           )}
+
+          {/* Spoken Language Selector Chips (prevents STT/TTS misidentification) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{
+              maxHeight: 46,
+              backgroundColor: colors.card,
+              borderBottomWidth: 1,
+              borderBottomColor: colors.border,
+            }}
+            contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6, alignItems: 'center' }}
+          >
+            {[
+              { code: 'auto', label: 'Auto' },
+              { code: 'en', label: 'English' },
+              { code: 'kn', label: 'ಕನ್ನಡ' },
+              { code: 'hi', label: 'हिन्दी' },
+              { code: 'pa', label: 'ਪੰਜਾਬੀ' },
+              { code: 'mr', label: 'मराठी' },
+              { code: 'gu', label: 'ગુજરાતી' },
+              { code: 'ta', label: 'தமிழ்' },
+              { code: 'te', label: 'తెలుగు' },
+            ].map((item) => {
+              const active = voiceLang === item.code;
+              return (
+                <TouchableOpacity
+                  key={item.code}
+                  onPress={() => setVoiceLang(item.code)}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 4,
+                    borderRadius: 14,
+                    backgroundColor: active ? '#0F2942' : colors.bg,
+                    borderWidth: 1,
+                    borderColor: active ? '#0F2942' : colors.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: active ? '#FFF' : colors.text }}>
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
           <ScrollView
             style={{ flex: 1 }}

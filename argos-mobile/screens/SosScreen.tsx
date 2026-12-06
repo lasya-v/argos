@@ -11,7 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import NetInfo from '@react-native-community/netinfo';
-import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { Accelerometer } from 'expo-sensors';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -45,6 +45,7 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
   const [torchOn, setTorchOn] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const alarmPlayer = useAudioPlayer(require('../assets/sos-alarm.wav'));
+  const alarmStatus = useAudioPlayerStatus(alarmPlayer);
 
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -52,6 +53,23 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
       requestCameraPermission();
     }
   }, []);
+
+  // Instantly rewind and replay whenever the siren reaches the end while Trapped Mode is active
+  useEffect(() => {
+    if (!trappedMode) return;
+    if (alarmStatus.didJustFinish || (!alarmStatus.playing && alarmStatus.isLoaded)) {
+      alarmPlayer
+        .seekTo(0)
+        .then(() => {
+          alarmPlayer.loop = true;
+          alarmPlayer.volume = 1.0;
+          alarmPlayer.play();
+        })
+        .catch(() => {
+          alarmPlayer.play();
+        });
+    }
+  }, [trappedMode, alarmStatus.didJustFinish, alarmStatus.playing, alarmStatus.isLoaded]);
 
   // Shake-to-SOS (3 strong shakes > 2.3g within 1.5s)
   useEffect(() => {
@@ -153,10 +171,12 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
     if (value) {
       await startTrappedMode(setTorchOn);
       try {
+        setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         alarmPlayer.loop = true;
+        alarmPlayer.volume = 1.0;
         alarmPlayer.play();
-      } catch {
-        // Ignore audio errors
+      } catch (e: any) {
+        Alert.alert('Siren Error', e?.message || 'Could not start siren.');
       }
     } else {
       await stopTrappedMode(setTorchOn);
@@ -225,6 +245,20 @@ export const SosScreen: React.FC<SosScreenProps> = ({ onQueueChange }) => {
           </View>
           <Switch value={shakeEnabled} onValueChange={setShakeEnabled} />
         </View>
+
+        {/* Prominent Stop Trapped Beacon button whenever active */}
+        {trappedMode && (
+          <TouchableOpacity
+            onPress={() => toggleTrapped(false)}
+            style={[
+              styles.smsBtn,
+              { width: '100%', backgroundColor: '#DC2626', marginTop: 12 },
+            ]}
+          >
+            <Ionicons name="stop-circle-outline" size={18} color="#FFF" />
+            <Text style={styles.smsBtnText}>Stop Trapped Beacon (Siren + Light)</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Last Alert Status */}
         {lastAlert && (
