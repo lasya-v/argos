@@ -18,7 +18,6 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Speech from 'expo-speech';
 import {
   useAudioRecorder,
-  useAudioRecorderState,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
@@ -29,6 +28,7 @@ import { useLanguage, GuideItem } from '../context/LanguageContext';
 import {
   askArgosAssistant,
   transcribeSpeechToText,
+  detectTtsLocale,
   ChatMessage,
 } from '../services/assistantService';
 import {
@@ -64,15 +64,15 @@ export const HelpScreen: React.FC = () => {
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [isChatSpeaking, setIsChatSpeaking] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
   });
-  const recorderState = useAudioRecorderState(recorder, 250);
-  const speechDetectedRef = React.useRef(false);
-  const silenceTicksRef = React.useRef(0);
   const stoppingRef = React.useRef(false);
+  const recordStartRef = React.useRef(0);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -81,10 +81,22 @@ export const HelpScreen: React.FC = () => {
     },
   ]);
 
-  const speakText = (text: string) => {
+  const stopChatSpeech = () => {
     Speech.stop();
-    const locale = lang === 'kn' ? 'kn-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
-    Speech.speak(text, { language: locale });
+    setIsChatSpeaking(false);
+  };
+
+  const speakText = (text: string, customLocale?: string) => {
+    Speech.stop();
+    const locale = customLocale || detectTtsLocale(text, lang);
+    setIsChatSpeaking(true);
+    Speech.speak(text, {
+      language: locale,
+      rate: 0.94,
+      onDone: () => setIsChatSpeaking(false),
+      onStopped: () => setIsChatSpeaking(false),
+      onError: () => setIsChatSpeaking(false),
+    });
   };
 
   const sendChatMessage = async (textToSend?: string) => {
@@ -101,12 +113,23 @@ export const HelpScreen: React.FC = () => {
       const res = await askArgosAssistant(clean, lang);
       setMessages((prev) => [
         ...prev,
-        { id: `${Date.now()}_a`, role: 'assistant', text: res.reply },
+        { id: `${Date.now()}_a`, role: 'assistant', text: res.reply, locale: res.locale },
       ]);
-      if (autoSpeak) speakText(res.reply);
+      if (autoSpeak) speakText(res.reply, res.locale);
     } finally {
       setChatLoading(false);
     }
+  };
+
+  const animateWordsIntoInput = (text: string) => {
+    const words = text.trim().split(/\s+/);
+    let idx = 0;
+    const prefix = chatInput.trim() ? `${chatInput.trim()} ` : '';
+    const timer = setInterval(() => {
+      idx += 1;
+      setChatInput(prefix + words.slice(0, idx).join(' '));
+      if (idx >= words.length) clearInterval(timer);
+    }, 45);
   };
 
   const stopAndTranscribe = async () => {
@@ -116,47 +139,69 @@ export const HelpScreen: React.FC = () => {
     setChatLoading(true);
     try {
       await recorder.stop();
-      const uri = recorder.uri;
-      if (uri) {
-        const transcript = await transcribeSpeechToText(uri);
-        if (transcript) {
-          setChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      const rawUri = recorder.uri || recorder.getStatus().url;
+      if (rawUri) {
+        const cleanUri = rawUri.startsWith('file://') ? rawUri : `file://${rawUri}`;
+        const res = await transcribeSpeechToText(cleanUri);
+        if (res.text) {
+          animateWordsIntoInput(res.text);
         } else {
-          Alert.alert('Voice Input', 'Could not catch that clearly—please try speaking again.');
+          Alert.alert('Voice Input', res.error || 'Could not catch that clearly—please speak again.');
         }
+      } else {
+        Alert.alert('Voice Input', 'No audio file was captured.');
       }
-    } catch {
-      Alert.alert('Voice Input', 'Could not process voice recording.');
+    } catch (e: any) {
+      Alert.alert('Voice Input', e?.message || 'Could not process voice recording.');
     } finally {
-      speechDetectedRef.current = false;
-      silenceTicksRef.current = 0;
       stoppingRef.current = false;
+      setRecordSeconds(0);
       setChatLoading(false);
     }
   };
 
-  // Auto-stop recording when silence is detected (Google Assistant style)
+  // Reliable interval-based silence & auto-stop detector (Google Assistant style)
   useEffect(() => {
-    if (!isRecording || stoppingRef.current) return;
-    const db = recorderState.metering;
-    const duration = recorderState.durationMillis || 0;
+    if (!isRecording) return;
+    let peakDb = -160;
+    let speechStarted = false;
+    let silenceTicks = 0;
 
-    if (typeof db === 'number') {
-      if (db > -38) {
-        speechDetectedRef.current = true;
-        silenceTicksRef.current = 0;
-      } else if (speechDetectedRef.current || duration > 2500) {
-        silenceTicksRef.current += 1;
-        // ~1.5s of silence (6 ticks * 250ms) -> auto-stop & transcribe into chat box
-        if (silenceTicksRef.current >= 6) {
-          stopAndTranscribe();
-        }
+    const timer = setInterval(() => {
+      if (stoppingRef.current) return;
+      const elapsedMs = Date.now() - recordStartRef.current;
+      setRecordSeconds(Math.floor(elapsedMs / 1000));
+
+      let db: number | undefined;
+      try {
+        db = recorder.getStatus().metering;
+      } catch {
+        db = undefined;
       }
-    } else if (duration > 6000) {
-      // Fallback auto-stop if device doesn't report metering
-      stopAndTranscribe();
-    }
-  }, [recorderState.metering, recorderState.durationMillis, isRecording]);
+
+      if (typeof db === 'number' && !Number.isNaN(db) && db > -159) {
+        if (db > peakDb) peakDb = db;
+        // Speech detected when volume rises meaningfully
+        if (db > -36 || (peakDb > -50 && db > peakDb - 8)) {
+          speechStarted = true;
+          silenceTicks = 0;
+        } else if (speechStarted || elapsedMs > 2500) {
+          silenceTicks += 1;
+          // ~1.4 seconds of silence (7 ticks * 200ms) -> auto-stop
+          if (silenceTicks >= 7) {
+            clearInterval(timer);
+            stopAndTranscribe();
+          }
+        }
+      } else if (elapsedMs >= 4500) {
+        // Guaranteed auto-stop if device doesn't emit metering dB
+        clearInterval(timer);
+        stopAndTranscribe();
+      }
+    }, 200);
+
+    return () => clearInterval(timer);
+  }, [isRecording]);
 
   const toggleMicRecording = async () => {
     if (isRecording) {
@@ -169,9 +214,10 @@ export const HelpScreen: React.FC = () => {
       Alert.alert('Mic Permission', 'Please allow microphone access to use voice input.');
       return;
     }
-    speechDetectedRef.current = false;
-    silenceTicksRef.current = 0;
+    stopChatSpeech();
     stoppingRef.current = false;
+    recordStartRef.current = Date.now();
+    setRecordSeconds(0);
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     await recorder.prepareToRecordAsync();
     recorder.record();
@@ -541,22 +587,34 @@ export const HelpScreen: React.FC = () => {
                 {lang === 'kn' ? 'ಕನ್ನಡ' : lang === 'hi' ? 'हिन्दी' : 'English'} · Voice & Chat
               </Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <TouchableOpacity
                 onPress={() => {
-                  if (autoSpeak) Speech.stop();
+                  if (autoSpeak) stopChatSpeech();
                   setAutoSpeak(!autoSpeak);
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  backgroundColor: autoSpeak ? '#0D9488' : '#475569',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 14,
                 }}
               >
                 <Ionicons
                   name={autoSpeak ? 'volume-high' : 'volume-mute'}
-                  size={22}
+                  size={16}
                   color="#FFF"
                 />
+                <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>
+                  {autoSpeak ? 'Voice On' : 'Muted'}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
-                  Speech.stop();
+                  stopChatSpeech();
                   setChatOpen(false);
                 }}
               >
@@ -565,7 +623,31 @@ export const HelpScreen: React.FC = () => {
             </View>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
+          {isChatSpeaking && (
+            <TouchableOpacity
+              onPress={stopChatSpeech}
+              style={{
+                backgroundColor: '#DC2626',
+                paddingVertical: 8,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <Ionicons name="stop-circle-outline" size={16} color="#FFF" />
+              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '800' }}>
+                Stop Speaking
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 16, gap: 10 }}
+            keyboardShouldPersistTaps="always"
+          >
             {/* Quick Suggestion Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
               {[
@@ -615,17 +697,49 @@ export const HelpScreen: React.FC = () => {
                 </Text>
                 {m.role === 'assistant' && (
                   <TouchableOpacity
-                    onPress={() => speakText(m.text)}
+                    onPress={() => (isChatSpeaking ? stopChatSpeech() : speakText(m.text, m.locale))}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}
                   >
-                    <Ionicons name="volume-high-outline" size={14} color="#0D9488" />
-                    <Text style={{ color: '#0D9488', fontSize: 11, fontWeight: '700' }}>Listen</Text>
+                    <Ionicons
+                      name={isChatSpeaking ? 'stop-circle-outline' : 'volume-high-outline'}
+                      size={14}
+                      color={isChatSpeaking ? '#DC2626' : '#0D9488'}
+                    />
+                    <Text
+                      style={{
+                        color: isChatSpeaking ? '#DC2626' : '#0D9488',
+                        fontSize: 11,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {isChatSpeaking ? 'Stop' : 'Listen'}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
             ))}
             {chatLoading && <ActivityIndicator size="small" color={colors.primary} />}
           </ScrollView>
+
+          {isRecording && (
+            <View
+              style={{
+                backgroundColor: '#FEF2F2',
+                paddingVertical: 6,
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '700' }}>
+                ● Listening... speak now (auto-stops on pause)
+              </Text>
+              <Text style={{ color: '#991B1B', fontSize: 11, fontWeight: '600' }}>
+                {recordSeconds}s
+              </Text>
+            </View>
+          )}
 
           <View
             style={{

@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { Header } from './components/Header';
 import { ArgosBackground } from './components/ArgosBackground';
+import { SplashScreen } from './components/SplashScreen';
 import { SosScreen } from './screens/SosScreen';
 import { FeedScreen } from './screens/FeedScreen';
 import { HelpScreen } from './screens/HelpScreen';
@@ -26,6 +27,7 @@ const TABS: { key: TabKey; icon: keyof typeof Ionicons.glyphMap; label: string }
 function MainApp() {
   const { isDark, colors } = useTheme();
   const { t: tr } = useLanguage();
+  const [showSplash, setShowSplash] = useState(true);
   const [userName, setUserName] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('SOS');
   const [isOnline, setIsOnline] = useState(true);
@@ -58,6 +60,10 @@ function MainApp() {
     await supabase.auth.signOut();
     setUserName(null);
   };
+
+  if (showSplash) {
+    return <SplashScreen onFinish={() => setShowSplash(false)} />;
+  }
 
   if (!userName) {
     return <AuthScreen onAuthSuccess={(name) => setUserName(name)} />;
